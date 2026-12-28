@@ -1,83 +1,63 @@
 import os, json, urllib.request, urllib.parse
+from datetime import datetime, timezone, timedelta
 
 TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
-CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
-API_KEY = os.environ["ODDS_API_KEY"]
+CHAT = os.environ["TELEGRAM_CHAT_ID"]
+KEY = os.environ["FOOTBALL_API_KEY"]
 
-PICKS = [
-    ("OVER 1.5", 3, "totals", "Over", 1.5, [
-        ("Bundesliga", "soccer_germany_bundesliga"),
-        ("Eredivisie", "soccer_netherlands_eredivisie"),
-        ("Eliteserien", "soccer_norway_eliteserien"),
-    ]),
-    ("UNDER 3.5", 2, "totals", "Under", 3.5, [
-        ("Serie B", "soccer_italy_serie_b"),
-        ("La Liga 2", "soccer_spain_segunda_division"),
-        ("Ligue 2", "soccer_france_ligue_two"),
-    ]),
-    ("GG", 2, "btts", "Yes", None, [
-        ("Belgian Pro League", "soccer_belgium_first_div"),
-        ("Super Lig", "soccer_turkey_super_league"),
-        ("Championship", "soccer_efl_champ"),
-    ]),
-]
+def api(path):
+    req = urllib.request.Request(
+        "https://v3.football.api-sports.io/" + path,
+        headers={"x-apisports-key": KEY}
+    )
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.loads(r.read()).get("response", [])
 
 def send(text):
-    data = urllib.parse.urlencode({"chat_id": CHAT_ID, "text": text}).encode()
-    urllib.request.urlopen(f"https://api.telegram.org/bot{TOKEN}/sendMessage", data=data)
+    data = urllib.parse.urlencode({"chat_id": CHAT, "text": text}).encode()
+    urllib.request.urlopen(
+        f"https://api.telegram.org/bot{TOKEN}/sendMessage",
+        data=data, timeout=30
+    )
 
-def get_games(sport, market):
-    q = urllib.parse.urlencode({"apiKey": API_KEY, "regions": "eu", "markets": market, "oddsFormat": "decimal"})
-    url = f"https://api.the-odds-api.com/v4/sports/{sport}/odds/?{q}"
+def pct(v):
     try:
-        with urllib.request.urlopen(url, timeout=20) as r:
-            return json.loads(r.read())
+        return int(str(v).replace("%", ""))
+    except:
+        return 0
+
+today = (datetime.now(timezone.utc) + timedelta(hours=3)).strftime("%Y-%m-%d")
+fixtures = api(f"fixtures?date={today}&timezone=Africa/Nairobi")
+fixtures = [f for f in fixtures if f["fixture"]["status"]["short"] == "NS"][:30]
+
+picks = []
+for f in fixtures:
+    fid = f["fixture"]["id"]
+    try:
+        data = api(f"predictions?fixture={fid}")
     except Exception as e:
-        print(sport, e)
-        return []
+        print(fid, e)
+        continue
+    if not data:
+        continue
+    p = data[0]["predictions"]
+    home = f["teams"]["home"]["name"]
+    away = f["teams"]["away"]["name"]
+    league = f["league"]["name"]
+    time = f["fixture"]["date"][11:16]
+    ph, pd, pa = pct(p["percent"]["home"]), pct(p["percent"]["draw"]), pct(p["percent"]["away"])
+    best = max(ph, pd, pa)
+    if best < 55:
+        continue
+    tip = home + " Win" if best == ph else away + " Win" if best == pa else "Draw"
+    picks.append((best, f"⚽ {home} vs {away}\n🏆 {league} | 🕐 {time}\n✅ Tip: {tip} ({best}%)\n📊 Home {ph}% | Draw {pd}% | Away {pa}%\n💡 {p.get('advice','')}"))
 
-lines = ["⚽ MPIRA TIPS 254 ⚽", "🎯 Slip ya leo: 3x Over 1.5 | 2x Under 3.5 | 2x GG", ""]
-total_odds = 1.0
-found = 0
-
-for label, need, market, outcome_name, point, leagues in PICKS:
-    candidates = []
-    for league_name, sport in leagues:
-        for g in get_games(sport, market):
-            prices = []
-            for book in g.get("bookmakers", []):
-                for m in book.get("markets", []):
-                    if m.get("key") != market:
-                        continue
-                    for o in m.get("outcomes", []):
-                        if o.get("name") == outcome_name and (point is None or o.get("point") == point):
-                            prices.append(o["price"])
-            if prices:
-                price = sorted(prices)[len(prices)//2]
-                candidates.append((price, league_name, g))
-    if label == "GG":
-        candidates = [c for c in candidates if 1.45 <= c[0] <= 1.95]
-    elif label == "OVER 1.5":
-        candidates = [c for c in candidates if 1.15 <= c[0] <= 1.55]
-    else:
-        candidates = [c for c in candidates if 1.10 <= c[0] <= 1.50]
-    candidates.sort(key=lambda x: x[0])
-    chosen = candidates[:need]
-    lines.append(f"📌 {label} ({len(chosen)}/{need})")
-    if not chosen:
-        lines.append("Hakuna mechi imequalify leo kwa leagues hizi.")
-    for price, league_name, g in chosen:
-        found += 1
-        total_odds *= price
-        lines.append(f"{g['home_team']} vs {g['away_team']}")
-        lines.append(f"🏆 {league_name} | 👉 {label} | Odd: {price:.2f}")
-    lines.append("")
-
-if found:
-    lines.append(f"💰 Total odds: {total_odds:.2f} ({found} teams)")
+picks.sort(reverse=True)
+if picks:
+    msg = f"🔥 MPIRA TIPS 254 - {today}\nUchambuzi wa kweli, sio kubahatisha odds\n\n"
+    msg += "\n\n".join(x[1] for x in picks[:8])
 else:
-    lines.append("Leo hakuna slip, mechi za leagues zetu 9 hazijapatikana.")
-lines.append("Bet responsibly. 18+")
+    msg = f"⚽ MPIRA TIPS 254 - {today}\n\nHakuna mechi yenye confidence 55%+ leo. Hakuna kulazimisha tip."
 
-send("\n".join(lines))
-print("Sent", found)
+send(msg)
+print(msg)
