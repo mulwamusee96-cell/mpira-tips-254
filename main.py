@@ -9,7 +9,9 @@ KEY = os.environ["FOOTBALL_API_KEY"]
 def api(path):
     req = urllib.request.Request("https://v3.football.api-sports.io/" + path, headers={"x-apisports-key": KEY})
     with urllib.request.urlopen(req, timeout=30) as r:
-        return json.loads(r.read()).get("response", [])
+        data = json.loads(r.read())
+    print(path, "results:", data.get("results"), "errors:", data.get("errors"))
+    return data.get("response", [])
 
 def send(text):
     data = urllib.parse.urlencode({"chat_id": CHAT, "text": text}).encode()
@@ -32,19 +34,20 @@ def poisson(k, lam):
 
 today = (datetime.now(timezone.utc) + timedelta(hours=3)).strftime("%Y-%m-%d")
 fixtures = api(f"fixtures?date={today}&timezone=Africa/Nairobi")
+if not fixtures:
+    print("Za leo hakuna, nachukua next=100")
+    fixtures = api("fixtures?next=100&timezone=Africa/Nairobi")
+
 bad = ["U17", "U18", "U19", "U20", "U21", "U23", "Women", "Reserve", "Youth"]
-fixtures = [f for f in fixtures if f["fixture"]["status"]["short"] == "NS" and not any(b in f["league"]["name"] for b in bad)]
+fixtures = [f for f in fixtures if f["fixture"]["status"]["short"] in ("NS", "TBD") and not any(b in f["league"]["name"] for b in bad)]
+print("Fixtures baada ya filter:", len(fixtures))
 
 counts = Counter(f["league"]["id"] for f in fixtures)
 top9 = [league_id for league_id, _ in counts.most_common(9)]
 names = {f["league"]["id"]: f["league"]["name"] for f in fixtures}
 print("Leagues 9 za leo:", [names[x] for x in top9])
 
-GROUPS = {
-    "OVER 1.5": (top9[0:3], 3),
-    "UNDER 3.5": (top9[3:6], 2),
-    "GG": (top9[6:9], 1),
-}
+GROUPS = {"OVER 1.5": (top9[0:3], 3), "UNDER 3.5": (top9[3:6], 2), "GG": (top9[6:9], 1)}
 fixtures = [f for f in fixtures if f["league"]["id"] in top9]
 
 found = {name: [] for name in GROUPS}
@@ -69,7 +72,7 @@ for f in fixtures:
     for name, (leagues, _) in GROUPS.items():
         if f["league"]["id"] in leagues:
             conf = round(probs[name] * 100)
-            text = f"⚽ {home} vs {away}\n🏆 {f['league']['name']} - {f['league']['country']} | 🕐 {f['fixture']['date'][11:16]}\n✅ {name} ({conf}%)\n📊 Expected goals: {xh:.1f} - {xa:.1f}"
+            text = f"⚽ {home} vs {away}\n🏆 {f['league']['name']} - {f['league']['country']} | 📅 {f['fixture']['date'][:10]} 🕐 {f['fixture']['date'][11:16]}\n✅ {name} ({conf}%)\n📊 Expected goals: {xh:.1f} - {xa:.1f}"
             found[name].append((conf, f["fixture"]["id"], text))
 
 used, sections = set(), []
@@ -84,6 +87,6 @@ for name, (_, need) in GROUPS.items():
     sections.append(f"🔥 {name} ({len(picks)}/{need})\n" + ("\n\n".join(picks) if picks else "Hakuna mechi."))
 
 league_list = ", ".join(names[x] for x in top9)
-msg = f"🔥 MPIRA TIPS 254 - {today}\nLeagues 9 za leo: {league_list}\n\n" + "\n\n".join(sections)
+msg = f"🔥 MPIRA TIPS 254 - {today}\nLeagues 9: {league_list}\n\n" + "\n\n".join(sections)
 send(msg)
 print(msg)
