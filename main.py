@@ -5,6 +5,8 @@ TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 CHAT = os.environ["TELEGRAM_CHAT_ID"]
 KEY = os.environ["FOOTBALL_API_KEY"]
 
+TOP_LEAGUES = [39,40,140,135,78,61,2,3,848,88,94,144,203,179,106,119,197,207,235,253,71,128,262,307,98,292,188,169,17,12,20,6,5,4,1]
+
 def api(path):
     req = urllib.request.Request(
         "https://v3.football.api-sports.io/" + path,
@@ -15,10 +17,7 @@ def api(path):
 
 def send(text):
     data = urllib.parse.urlencode({"chat_id": CHAT, "text": text}).encode()
-    urllib.request.urlopen(
-        f"https://api.telegram.org/bot{TOKEN}/sendMessage",
-        data=data, timeout=30
-    )
+    urllib.request.urlopen(f"https://api.telegram.org/bot{TOKEN}/sendMessage", data=data, timeout=30)
 
 def pct(v):
     try:
@@ -28,9 +27,12 @@ def pct(v):
 
 today = (datetime.now(timezone.utc) + timedelta(hours=3)).strftime("%Y-%m-%d")
 fixtures = api(f"fixtures?date={today}&timezone=Africa/Nairobi")
-fixtures = [f for f in fixtures if f["fixture"]["status"]["short"] == "NS"][:30]
+fixtures = [f for f in fixtures if f["fixture"]["status"]["short"] == "NS"]
+fixtures.sort(key=lambda f: TOP_LEAGUES.index(f["league"]["id"]) if f["league"]["id"] in TOP_LEAGUES else 999)
+fixtures = fixtures[:50]
+print("Fixtures:", len(fixtures))
 
-picks = []
+results = []
 for f in fixtures:
     fid = f["fixture"]["id"]
     try:
@@ -41,23 +43,22 @@ for f in fixtures:
     if not data:
         continue
     p = data[0]["predictions"]
-    home = f["teams"]["home"]["name"]
-    away = f["teams"]["away"]["name"]
-    league = f["league"]["name"]
-    time = f["fixture"]["date"][11:16]
+    home, away = f["teams"]["home"]["name"], f["teams"]["away"]["name"]
     ph, pd, pa = pct(p["percent"]["home"]), pct(p["percent"]["draw"]), pct(p["percent"]["away"])
     best = max(ph, pd, pa)
-    if best < 55:
-        continue
     tip = home + " Win" if best == ph else away + " Win" if best == pa else "Draw"
-    picks.append((best, f"⚽ {home} vs {away}\n🏆 {league} | 🕐 {time}\n✅ Tip: {tip} ({best}%)\n📊 Home {ph}% | Draw {pd}% | Away {pa}%\n💡 {p.get('advice','')}"))
+    text = f"⚽ {home} vs {away}\n🏆 {f['league']['name']} - {f['league']['country']} | 🕐 {f['fixture']['date'][11:16]}\n✅ Tip: {tip} ({best}%)\n📊 Home {ph}% | Draw {pd}% | Away {pa}%\n💡 {p.get('advice','')}"
+    results.append((best, text))
 
-picks.sort(reverse=True)
+results.sort(key=lambda x: x[0], reverse=True)
+picks = [x for x in results if x[0] >= 55]
+
 if picks:
-    msg = f"🔥 MPIRA TIPS 254 - {today}\nUchambuzi wa kweli, sio kubahatisha odds\n\n"
-    msg += "\n\n".join(x[1] for x in picks[:8])
+    msg = f"🔥 MPIRA TIPS 254 - {today}\nUchambuzi wa kweli, confidence 55%+\n\n" + "\n\n".join(x[1] for x in picks[:8])
+elif results:
+    msg = f"⚽ MPIRA TIPS 254 - {today}\n\nHakuna tip rasmi ya 55%+ leo.\nHizi ndio 3 zilizo karibu zaidi, cheza kwa tahadhari:\n\n" + "\n\n".join(x[1] for x in results[:3])
 else:
-    msg = f"⚽ MPIRA TIPS 254 - {today}\n\nHakuna mechi yenye confidence 55%+ leo. Hakuna kulazimisha tip."
+    msg = f"⚽ MPIRA TIPS 254 - {today}\n\nHakuna mechi zilizopatikana leo."
 
 send(msg)
 print(msg)
