@@ -1,17 +1,10 @@
 import os, json, math, urllib.request, urllib.parse
+from collections import Counter
 from datetime import datetime, timezone, timedelta
 
 TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 CHAT = os.environ["TELEGRAM_CHAT_ID"]
 KEY = os.environ["FOOTBALL_API_KEY"]
-
-# Leagues 9 tu, kila pick leagues 3 tofauti
-GROUPS = {
-    "OVER 1.5": ([78, 88, 103], 3),    # Bundesliga, Eredivisie, Eliteserien
-    "UNDER 3.5": ([136, 141, 62], 2),  # Serie B, La Liga 2, Ligue 2
-    "GG": ([144, 203, 40], 1),         # Belgian Pro League, Super Lig, Championship
-}
-ALL_LEAGUES = [x for leagues, _ in GROUPS.values() for x in leagues]
 
 def api(path):
     req = urllib.request.Request("https://v3.football.api-sports.io/" + path, headers={"x-apisports-key": KEY})
@@ -22,11 +15,11 @@ def send(text):
     data = urllib.parse.urlencode({"chat_id": CHAT, "text": text}).encode()
     urllib.request.urlopen(f"https://api.telegram.org/bot{TOKEN}/sendMessage", data=data, timeout=30)
 
-def num(v, default=1.2):
+def num(v):
     try:
         return float(v)
     except:
-        return default
+        return 1.2
 
 def avg(team, kind, side):
     try:
@@ -39,8 +32,20 @@ def poisson(k, lam):
 
 today = (datetime.now(timezone.utc) + timedelta(hours=3)).strftime("%Y-%m-%d")
 fixtures = api(f"fixtures?date={today}&timezone=Africa/Nairobi")
-fixtures = [f for f in fixtures if f["fixture"]["status"]["short"] == "NS" and f["league"]["id"] in ALL_LEAGUES]
-print("Fixtures za leagues 9:", len(fixtures))
+bad = ["U17", "U18", "U19", "U20", "U21", "U23", "Women", "Reserve", "Youth"]
+fixtures = [f for f in fixtures if f["fixture"]["status"]["short"] == "NS" and not any(b in f["league"]["name"] for b in bad)]
+
+counts = Counter(f["league"]["id"] for f in fixtures)
+top9 = [league_id for league_id, _ in counts.most_common(9)]
+names = {f["league"]["id"]: f["league"]["name"] for f in fixtures}
+print("Leagues 9 za leo:", [names[x] for x in top9])
+
+GROUPS = {
+    "OVER 1.5": (top9[0:3], 3),
+    "UNDER 3.5": (top9[3:6], 2),
+    "GG": (top9[6:9], 1),
+}
+fixtures = [f for f in fixtures if f["league"]["id"] in top9]
 
 found = {name: [] for name in GROUPS}
 for f in fixtures:
@@ -64,7 +69,7 @@ for f in fixtures:
     for name, (leagues, _) in GROUPS.items():
         if f["league"]["id"] in leagues:
             conf = round(probs[name] * 100)
-            text = f"⚽ {home} vs {away}\n🏆 {f['league']['name']} | 🕐 {f['fixture']['date'][11:16]}\n✅ {name} ({conf}%)\n📊 Expected goals: {xh:.1f} - {xa:.1f}"
+            text = f"⚽ {home} vs {away}\n🏆 {f['league']['name']} - {f['league']['country']} | 🕐 {f['fixture']['date'][11:16]}\n✅ {name} ({conf}%)\n📊 Expected goals: {xh:.1f} - {xa:.1f}"
             found[name].append((conf, f["fixture"]["id"], text))
 
 used, sections = set(), []
@@ -76,8 +81,9 @@ for name, (_, need) in GROUPS.items():
             used.add(fid)
         if len(picks) == need:
             break
-    sections.append(f"🔥 {name} ({len(picks)}/{need})\n" + ("\n\n".join(picks) if picks else "Hakuna mechi leo kwa leagues hizi."))
+    sections.append(f"🔥 {name} ({len(picks)}/{need})\n" + ("\n\n".join(picks) if picks else "Hakuna mechi."))
 
-msg = f"🔥 MPIRA TIPS 254 - {today}\nLeagues 9 tu: Over 1.5 x3 | Under 3.5 x2 | GG x1\n\n" + "\n\n".join(sections)
+league_list = ", ".join(names[x] for x in top9)
+msg = f"🔥 MPIRA TIPS 254 - {today}\nLeagues 9 za leo: {league_list}\n\n" + "\n\n".join(sections)
 send(msg)
 print(msg)
